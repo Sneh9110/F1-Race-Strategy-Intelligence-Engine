@@ -1,1 +1,0 @@
-# Safety car model tests
