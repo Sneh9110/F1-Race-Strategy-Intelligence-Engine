@@ -3,10 +3,12 @@ import { useEffect, useState } from 'react'
 const cache = new Map<string, Promise<unknown>>()
 export function load<T>(file: string): Promise<T> {
   if (!cache.has(file)) {
-    const p = fetch(`${import.meta.env.BASE_URL}data/${file}`, { signal: AbortSignal.timeout(90_000) }).then((r) => {
+    // a stalled download on a weak connection is dropped and asked for again
+    const get = (tries: number): Promise<unknown> => fetch(`${import.meta.env.BASE_URL}data/${file}`, { signal: AbortSignal.timeout(20_000) }).then((r) => {
       if (!r.ok) throw new Error(`${file}: ${r.status}`)
       return r.json()
-    })
+    }).catch((e) => { if (tries > 1) return get(tries - 1); throw e })
+    const p = get(3)
     p.catch(() => cache.delete(file))
     cache.set(file, p)
   }

@@ -1,11 +1,13 @@
 import type { Race } from '../engine/types'
 
 export type Tel = { speed: number; throttle: number; brake: boolean; gear: number; share: number; soc: number | null; kw: number; tyres: [number, number, number, number] | null }
-export type Meta = { step: number; count: number; codes: string[]; status: [number, string][]; messages: [number, string][]
+export type Meta = { step: number; count: number; piece: number; codes: string[]; status: [number, string][]; messages: [number, string][]
   /** [time, air C, track C, humidity %, wind m/s, raining] */ weather: number[][] }
 export interface Feed {
   race: Race; end: number; status: [number, string][]; messages: [number, string][]; weather: number[][]
   tel(code: string, T: number): Tel | null
+  /** Resolves once the telemetry around T is here. */ ready(T: number): Promise<unknown>
+  has(T: number): boolean
 }
 const CELL = 12
 
@@ -31,17 +33,35 @@ export async function unpack(text: string, rows: number, count: number): Promise
   return out.buffer
 }
 
-export function replayFeed(race: Race, meta: Meta, bin: ArrayBuffer): Feed {
-  const v = new DataView(bin), row = new Map(meta.codes.map((c, i) => [c, i]))
+export function replayFeed(race: Race, meta: Meta, get: (piece: number) => Promise<string>): Feed {
+  const row = new Map(meta.codes.map((c, i) => [c, i])), last = Math.ceil(meta.count / meta.piece) - 1
+  const have = new Map<number, DataView>(), asked = new Map<number, Promise<void>>()
+  const size = (p: number) => Math.min(meta.piece, meta.count - p * meta.piece)
+  const want = (p: number): Promise<void> => {
+    if (p < 0 || p > last) return Promise.resolve()
+    let job = asked.get(p)
+    if (!job) {
+      job = get(p).then((text) => unpack(text, meta.codes.length, size(p))).then((b) => { have.set(p, new DataView(b)) })
+      asked.set(p, job)
+      job.catch(() => setTimeout(() => asked.delete(p), 3000)) // playing on asks for it again
+    }
+    return job
+  }
   const cell = (i: number, k: number): Tel | null => {
-    const o = (i * meta.count + k) * CELL
-    if (k < 0 || k >= meta.count || v.getUint8(o + 3) === 255) return null
-    const p = v.getUint8(o + 2)
-    return { speed: v.getUint16(o, true), throttle: p & 127, brake: p > 127, gear: v.getUint8(o + 3), share: v.getUint16(o + 4, true) / 65535,
+    if (k < 0 || k >= meta.count) return null
+    const p = Math.floor(k / meta.piece), v = have.get(p)
+    if (!v) { void want(p).catch(() => {}); return null }
+    if (!asked.has(p + 1) && p < last) void want(p + 1).catch(() => {}) // stay one piece ahead
+    const o = (i * size(p) + k - p * meta.piece) * CELL
+    if (v.getUint8(o + 3) === 255) return null
+    const t = v.getUint8(o + 2)
+    return { speed: v.getUint16(o, true), throttle: t & 127, brake: t > 127, gear: v.getUint8(o + 3), share: v.getUint16(o + 4, true) / 65535,
       soc: v.getUint8(o + 6) / 250, kw: v.getInt8(o + 7) * 5, tyres: [v.getUint8(o + 8), v.getUint8(o + 9), v.getUint8(o + 10), v.getUint8(o + 11)] }
   }
   return {
     race, status: meta.status, messages: meta.messages, weather: meta.weather, end: Math.max(...race.drivers.flatMap((d) => d.laps.map((l) => l[1]))),
+    ready: (T) => want(Math.floor(T / meta.step / meta.piece)),
+    has: (T) => { const p = Math.floor(T / meta.step / meta.piece); return p < 0 || p > last || have.has(p) },
     tel(code, T) {
       const i = row.get(code), x = T / meta.step, k = Math.floor(x)
       if (i === undefined) return null

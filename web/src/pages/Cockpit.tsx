@@ -4,7 +4,7 @@ import { COMPOUND } from '../engine/compound'
 import type { EnergyPlan, Kind, Order } from '../engine/driver'
 import type { ModelPack, Race } from '../engine/types'
 import { load, type TrackShape } from '../ui/data'
-import { byTime, replayFeed, unpack, type Feed, type Meta } from '../ui/feed'
+import { byTime, replayFeed, type Feed, type Meta } from '../ui/feed'
 import { Car, heat } from '../ui/Car'
 import { Satellite } from '../ui/Satellite'
 import { lapTrace, Traces } from '../ui/Traces'
@@ -16,6 +16,7 @@ const RACES = [
   { slug: 'singapore', key: 'singapore', name: 'Singapore 2026', place: 'Marina Bay', hero: 'GAS', lap: 8 },
 ]
 const FLAG: Record<string, [string, string]> = { 1: ['Green flag', 'g'], 2: ['Yellow flag', 'y'], 4: ['Safety car', 'y'], 5: ['Red flag', 'r'], 6: ['Virtual SC', 'y'], 7: ['SC ending', 'y'] }
+const startOf = (race: Race, pick: (typeof RACES)[number]) => race.drivers.find((x) => x.code === pick.hero)!.laps.find((l) => l[0] === pick.lap)![1] + 34
 const PSI = 0.128 // Pirelli 2026: psi gained per degree
 export const Tyre = ({ c }: { c: string }) => <i className={`tyre ${c}`} aria-label={COMPOUND[c as 'S'] ?? 'other'}>{c}</i>
 const at = <T,>(list: T[], T: number, t: (x: T) => number): T | undefined => { let r: T | undefined = list[0]; for (const x of list) { if (t(x) > T) break; r = x } return r }
@@ -40,7 +41,7 @@ type Pack = { slug: string; feed: Feed; track: TrackShape; energy: EnergyPlan | 
 
 function Stage({ d, pick, picker }: { d: Pack; pick: (typeof RACES)[number]; picker: React.ReactNode }) {
   const { feed } = d
-  const start = useMemo(() => feed.race.drivers.find((x) => x.code === pick.hero)!.laps.find((l) => l[0] === pick.lap)![1] + 34, [feed, pick])
+  const start = useMemo(() => startOf(feed.race, pick), [feed, pick])
   const [hero, setHero] = useState(pick.hero), [play, setPlay] = useState(true), [speed, setSpeed] = useState(1)
   const [T, setT] = useState(start), [res, setRes] = useState<{ id: string; hero: string; order: Order | null }>({ id: '', hero: '', order: null })
   const [log, setLog] = useState<{ t: number; hero: string; lap: number; kind: Kind; title: string }[]>([])
@@ -52,7 +53,7 @@ function Stage({ d, pick, picker }: { d: Pack; pick: (typeof RACES)[number]; pic
     let id = 0, last = performance.now(), shown = 0
     const loop = (t: number) => {
       const c = ctl.current
-      if (c.play) now.current = Math.min(feed.end, now.current + Math.min(0.1, (t - last) / 1000) * c.speed)
+      if (c.play && feed.has(now.current)) now.current = Math.min(feed.end, now.current + Math.min(0.1, (t - last) / 1000) * c.speed)
       last = t
       if (t - shown > 110) { shown = t; setT(now.current) }
       id = requestAnimationFrame(loop)
@@ -76,7 +77,7 @@ function Stage({ d, pick, picker }: { d: Pack; pick: (typeof RACES)[number]; pic
 
   const rows = order(feed, T, hero), me = rows.find((r) => r.code === hero)!, i = rows.indexOf(me), driver = feed.race.drivers.find((x) => x.code === hero)!
   const status = at(feed.status, T, (x) => x[0])?.[1] ?? '1', spot = useMemo(() => mainSpot(d.track), [d.track]), corner = useMemo(() => turns(d.track), [d.track])
-  const id = `${hero}/${me.lap}/${status}`
+  const here = feed.has(T), id = `${hero}/${me.lap}/${status}/${here}`
   useEffect(() => {
     if (!me.lap) return
     asked.current = id
@@ -143,7 +144,7 @@ function Stage({ d, pick, picker }: { d: Pack; pick: (typeof RACES)[number]; pic
 
       <section className="map panel">
         <div className="view"><img src={`${import.meta.env.BASE_URL}img/${pick.slug}.webp`} alt="" /><Satellite slug={pick.slug} t={d.track} e={d.energy} mode={mode} cars={cars} label={`${pick.name} from above, following ${hero}`} />{picker}</div>
-        <div className="strip"><p className="legend"><span><i className="use" />Use battery</span><span><i className="win" />Win it back</span></p>
+        <div className="strip"><p className="legend"><span><i className="use" />Use battery</span><span><i className="win" />Win it back</span>{!here && <span role="status">Loading telemetry</span>}</p>
         <div className="controls">
           <button onClick={() => jump(-1)} aria-label="Back a lap">Back</button>
           <button className="main" onClick={() => setPlay(!play)}>{play ? 'Pause' : 'Play'}</button>
@@ -221,10 +222,11 @@ export default function Cockpit() {
     const wait = setTimeout(() => setSlow(true), 10_000)
     Promise.all([
       load<Race>(`races/${pick.slug}.json`), load<Meta>(`live/${pick.slug}.json`), load<Record<string, TrackShape>>('tracks.json'), load<{ rounds: Record<string, ModelPack> }>('models.json'),
-      load<Record<string, { 2026: EnergyPlan }>>('energy.json'), load<string>(`live/${pick.slug}.tel.json`),
-    ]).then(async ([race, meta, tracks, models, energy, tel]) => {
-      const bin = await unpack(tel, meta.codes.length, meta.count)
-      if (on) setD({ slug: pick.slug, feed: replayFeed(race, meta, bin), track: tracks[pick.key], energy: energy[pick.slug]?.[2026] ?? null, model: models.rounds[race.round] })
+      load<Record<string, { 2026: EnergyPlan }>>('energy.json'),
+    ]).then(async ([race, meta, tracks, models, energy]) => {
+      const feed = replayFeed(race, meta, (p) => load<string>(`live/${pick.slug}/${p}.json`))
+      await feed.ready(startOf(race, pick))
+      if (on) setD({ slug: pick.slug, feed, track: tracks[pick.key], energy: energy[pick.slug]?.[2026] ?? null, model: models.rounds[race.round] })
     }).catch(() => on && setBad(true)).finally(() => clearTimeout(wait))
     return () => { on = false; clearTimeout(wait) }
   }, [pick])
@@ -233,7 +235,7 @@ export default function Cockpit() {
       {/* the race picker sits on the map; it is built here because it outlives each race */}
       {bad ? <p className="page">The data did not load. Check your connection and reload the page.</p>
         : d && d.slug === pick.slug ? <Stage key={d.slug} d={d} pick={pick} picker={<div className="races" role="group" aria-label="Race">{RACES.map((r) => <button key={r.slug} aria-pressed={r === pick} onClick={() => setQ({ race: r.slug }, { replace: true, preventScrollReset: true })}><b>{r.place}</b>{r.name}</button>)}</div>} />
-          : <div className="boot" aria-busy="true"><p>Loading {pick.name} telemetry{slow && <small>Still downloading, about 1 MB. If nothing changes in a minute, reload the page.</small>}</p></div>}
+          : <div className="boot" aria-busy="true"><p>Loading {pick.name} telemetry{slow && <small>Your connection is slow. Still downloading.</small>}</p></div>}
     </>
   )
 }

@@ -13,6 +13,7 @@ export function lapTrace(feed: Feed, code: string, from: number, to: number): P[
   if (!a) { if (cache.size > 40) cache.clear(); cache.set(k, (a = [])) }
   for (let t = a.length ? a[a.length - 1].t + 0.4 : from + 0.2; t <= to; t += 0.4) {
     const x = feed.tel(code, t)
+    if (!feed.has(t)) break // carry on from here once it has downloaded
     if (x && t < from + 6 && x.share > 0.5) a.push({ ...x, share: 0, t }) // still finishing the last lap
     else if (x && (!a.length || x.share >= a[a.length - 1].share)) a.push({ ...x, t })
     else if (!x) a.push({ ...(a[a.length - 1] ?? { speed: 0, throttle: 0, brake: false, gear: 0, share: 0, soc: null, kw: 0, tyres: null }), t })

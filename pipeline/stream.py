@@ -15,6 +15,7 @@ from twin import lap_table, load_cars, sense
 
 RACES = ["Abu Dhabi Grand Prix", "Belgian Grand Prix", "Singapore Grand Prix"]
 STEP = 0.4
+PIECE = 600  # steps in one file: four minutes
 CELL = np.dtype([("speed", "<u2"), ("pedal", "u1"), ("gear", "u1"), ("share", "<u2"), ("soc", "u1"), ("kw", "i1"), ("tyre", "u1", 4)])
 
 
@@ -54,15 +55,19 @@ def pack(gp: str, L: pd.DataFrame, M: pd.DataFrame, prior) -> None:
     skip = ("BLUE FLAG", "TIMED ", "TRACK LIMITS", "DELETED", "CLEAR IN", "NOTED", "REVIEWED NO")
     msgs = [[seconds(t) - zero, m] for t, m in zip(rc["time"], rc["msg"]) if not any(s in m for s in skip)]
     weather = [[t - t0, a, r, h, w, int(str(p) == "True")] for t, a, r, h, w, p in zip(*(wx[c] for c in ("wT", "wAT", "wTT", "wH", "wWS", "wR"))) if -120 < t - t0 < end]
-    meta = {"step": STEP, "count": n, "codes": codes, "weather": weather,
+    meta = {"step": STEP, "count": n, "piece": PIECE, "codes": codes, "weather": weather,
             "status": [[t - t0, s] for t, s in zip(st["Time"], st["Status"])], "messages": [m for m in msgs if -60 < m[0] < end + 120]}
     (OUT / "live").mkdir(parents=True, exist_ok=True)
     (OUT / "live" / f"{slug(gp)}.json").write_text(json.dumps(clean(meta), separators=(",", ":")))
     raw = np.frombuffer(out.tobytes(), np.uint8).reshape(len(codes), n, -1)
-    step = raw.copy()
-    step[:, 1:] = raw[:, 1:] - raw[:, :-1]  # wraps at 256; the site adds the steps back up
-    packed = gzip.compress(step.transpose(2, 0, 1).tobytes(), 9, mtime=0)
-    (OUT / "live" / f"{slug(gp)}.tel.json").write_text(json.dumps(base64.b64encode(packed).decode()))
+    folder_out = OUT / "live" / slug(gp)
+    folder_out.mkdir(exist_ok=True)
+    for i, k in enumerate(range(0, n, PIECE)):  # small pieces, so a slow connection can start on the first one
+        part = raw[:, k:k + PIECE]
+        step = part.copy()
+        step[:, 1:] = part[:, 1:] - part[:, :-1]  # wraps at 256; the site adds the steps back up
+        packed = gzip.compress(step.transpose(2, 0, 1).tobytes(), 9, mtime=0)
+        (folder_out / f"{i}.json").write_text(json.dumps(base64.b64encode(packed).decode()))
     print(gp, out.nbytes // 1024, "KB,", f"{(out['gear'] != 255).mean():.0%} covered")
 
 
