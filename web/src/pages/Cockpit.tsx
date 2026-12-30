@@ -4,7 +4,7 @@ import { COMPOUND } from '../engine/compound'
 import type { EnergyPlan, Kind, Order } from '../engine/driver'
 import type { ModelPack, Race } from '../engine/types'
 import { load, type TrackShape } from '../ui/data'
-import { byTime, replayFeed, type Feed, type Meta } from '../ui/feed'
+import { byTime, replayFeed, unpack, type Feed, type Meta } from '../ui/feed'
 import { Car, heat } from '../ui/Car'
 import { Satellite } from '../ui/Satellite'
 import { lapTrace, Traces } from '../ui/Traces'
@@ -214,23 +214,26 @@ function Stage({ d, pick, picker }: { d: Pack; pick: (typeof RACES)[number]; pic
 export default function Cockpit() {
   const [q, setQ] = useSearchParams()
   const pick = RACES.find((r) => r.slug === q.get('race')) ?? RACES[0]
-  const [d, setD] = useState<Pack | null>(null), [bad, setBad] = useState(false)
+  const [d, setD] = useState<Pack | null>(null), [bad, setBad] = useState(false), [slow, setSlow] = useState(false)
   useEffect(() => {
     let on = true
-    setBad(false)
+    setBad(false); setSlow(false)
+    const wait = setTimeout(() => setSlow(true), 10_000)
     Promise.all([
       load<Race>(`races/${pick.slug}.json`), load<Meta>(`live/${pick.slug}.json`), load<Record<string, TrackShape>>('tracks.json'), load<{ rounds: Record<string, ModelPack> }>('models.json'),
-      load<Record<string, { 2026: EnergyPlan }>>('energy.json'),
-      fetch(`${import.meta.env.BASE_URL}data/live/${pick.slug}.bin`).then((r) => { if (!r.ok) throw new Error(); return r.arrayBuffer() }),
-    ]).then(([race, meta, tracks, models, energy, bin]) => on && setD({ slug: pick.slug, feed: replayFeed(race, meta, bin), track: tracks[pick.key], energy: energy[pick.slug]?.[2026] ?? null, model: models.rounds[race.round] }), () => on && setBad(true))
-    return () => { on = false }
+      load<Record<string, { 2026: EnergyPlan }>>('energy.json'), load<string>(`live/${pick.slug}.tel.json`),
+    ]).then(async ([race, meta, tracks, models, energy, tel]) => {
+      const bin = await unpack(tel, meta.codes.length, meta.count)
+      if (on) setD({ slug: pick.slug, feed: replayFeed(race, meta, bin), track: tracks[pick.key], energy: energy[pick.slug]?.[2026] ?? null, model: models.rounds[race.round] })
+    }).catch(() => on && setBad(true)).finally(() => clearTimeout(wait))
+    return () => { on = false; clearTimeout(wait) }
   }, [pick])
   return (
     <>
       {/* the race picker sits on the map; it is built here because it outlives each race */}
       {bad ? <p className="page">The data did not load. Check your connection and reload the page.</p>
         : d && d.slug === pick.slug ? <Stage key={d.slug} d={d} pick={pick} picker={<div className="races" role="group" aria-label="Race">{RACES.map((r) => <button key={r.slug} aria-pressed={r === pick} onClick={() => setQ({ race: r.slug }, { replace: true, preventScrollReset: true })}><b>{r.place}</b>{r.name}</button>)}</div>} />
-          : <div className="boot" aria-busy="true"><p>Loading {pick.name} telemetry</p></div>}
+          : <div className="boot" aria-busy="true"><p>Loading {pick.name} telemetry{slow && <small>Still downloading, about 1 MB. If nothing changes in a minute, reload the page.</small>}</p></div>}
     </>
   )
 }

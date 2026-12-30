@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 const cache = new Map<string, Promise<unknown>>()
 export function load<T>(file: string): Promise<T> {
   if (!cache.has(file)) {
-    const p = fetch(`${import.meta.env.BASE_URL}data/${file}`).then((r) => {
+    const p = fetch(`${import.meta.env.BASE_URL}data/${file}`, { signal: AbortSignal.timeout(90_000) }).then((r) => {
       if (!r.ok) throw new Error(`${file}: ${r.status}`)
       return r.json()
     })

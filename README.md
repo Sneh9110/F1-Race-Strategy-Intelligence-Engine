@@ -75,9 +75,11 @@ cd web && npm run backtest && npm run advice
 
 The site plays three recorded 2026 races at race speed, and each order uses only what had happened by that moment. `npm run live` starts a local bridge to OpenF1's paid live feed. It has been tested against a stand-in server only, and the driver screen is not connected to it yet. OpenF1's live plan is for personal use, so a public site must not rebroadcast it.
 
-## Deploy on Render
+## Deploy
 
-New > Blueprint, then pick this repository. `render.yaml` sets up a static site. There is no server to run.
+Live at https://f1-race-strategy.snehsinternetactivities.workers.dev on Cloudflare Workers. There is no server to run.
+
+To host your own copy: Workers & Pages > Create application, pick this repository, set the path to `/web`, the build command to `npm run build` and the deploy command to `npx wrangler deploy`.
 
 ## Data
 

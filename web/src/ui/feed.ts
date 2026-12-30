@@ -18,6 +18,19 @@ export function byTime(race: Race, code: string, T: number, live = false): numbe
   return live && pace && T - prev < pace * 2.5 ? Math.min(0.995, (T - prev) / pace) : null
 }
 
+/** Recordings are stored as gzip of byte-wise differences, grouped by field, in base64. */
+export async function unpack(text: string, rows: number, count: number): Promise<ArrayBuffer> {
+  const zipped = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+  const d = new Uint8Array(await new Response(new Blob([zipped]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+  if (d.length !== rows * count * CELL) throw new Error('The recording is incomplete')
+  const out = new Uint8Array(d.length)
+  for (let f = 0, n = 0; f < CELL; f++) for (let r = 0; r < rows; r++) for (let k = 0, v = 0; k < count; k++) {
+    v = (v + d[n++]) & 255
+    out[(r * count + k) * CELL + f] = v
+  }
+  return out.buffer
+}
+
 export function replayFeed(race: Race, meta: Meta, bin: ArrayBuffer): Feed {
   const v = new DataView(bin), row = new Map(meta.codes.map((c, i) => [c, i]))
   const cell = (i: number, k: number): Tel | null => {

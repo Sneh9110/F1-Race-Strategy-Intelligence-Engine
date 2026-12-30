@@ -5,7 +5,7 @@ share of the lap in 1/65535ths (2), battery charge 0-250 (1), battery power in 5
 carcass temperature of each tyre in C (4).  A gear of 255 means no data at that moment.
 """
 from __future__ import annotations
-import json, sys
+import base64, gzip, json, sys
 from datetime import datetime
 import numpy as np
 import pandas as pd
@@ -58,7 +58,11 @@ def pack(gp: str, L: pd.DataFrame, M: pd.DataFrame, prior) -> None:
             "status": [[t - t0, s] for t, s in zip(st["Time"], st["Status"])], "messages": [m for m in msgs if -60 < m[0] < end + 120]}
     (OUT / "live").mkdir(parents=True, exist_ok=True)
     (OUT / "live" / f"{slug(gp)}.json").write_text(json.dumps(clean(meta), separators=(",", ":")))
-    (OUT / "live" / f"{slug(gp)}.bin").write_bytes(out.tobytes())
+    raw = np.frombuffer(out.tobytes(), np.uint8).reshape(len(codes), n, -1)
+    step = raw.copy()
+    step[:, 1:] = raw[:, 1:] - raw[:, :-1]  # wraps at 256; the site adds the steps back up
+    packed = gzip.compress(step.transpose(2, 0, 1).tobytes(), 9, mtime=0)
+    (OUT / "live" / f"{slug(gp)}.tel.json").write_text(json.dumps(base64.b64encode(packed).decode()))
     print(gp, out.nbytes // 1024, "KB,", f"{(out['gear'] != 255).mean():.0%} covered")
 
 
